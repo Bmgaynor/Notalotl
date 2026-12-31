@@ -79,7 +79,8 @@ ul{margin:0;padding-left:1.1em}
 <li>Tap once to flag a tile with an X (“not here”), again for an axolotl. Drag to flag several.</li>
 </ul></div>
 <div><label><input type="checkbox" id="auto">Auto-mark blocked tiles</label>
-<label><input type="checkbox" id="sound" checked>Sound</label></div>
+<label><input type="checkbox" id="sound" checked>Sound</label>
+<label><input type="checkbox" id="awake">Keep screen awake</label></div>
 </section>
 </div>
 </main>
@@ -206,7 +207,7 @@ addEventListener('resize',drawSea);drawSea();
 const KEY='retro-axolotl';
 const load=()=>{try{return JSON.parse(localStorage.getItem(KEY))||{}}catch{return{}}};
 let G,us,hist=[],secs=0,going=false,won=false,best={},tip=null,fresh=-1,text='',ctx;
-const data=()=>({G,hist:hist.slice(-60),secs,going,won,best,assist:$('auto').checked,sound:$('sound').checked});
+const data=()=>({G,hist:hist.slice(-60),secs,going,won,best,assist:$('auto').checked,sound:$('sound').checked,awake:$('awake').checked});
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(data()))}catch{}};
 const clock=s=>(s/60|0)+':'+String(s%60).padStart(2,'0');
 const name=u=>u.kind==='color'?'the '+COLORS[G.hue[u.id]][0]+' area':u.kind+' '+(u.id+1);
@@ -309,12 +310,31 @@ $('hint').onclick=()=>{
   beep(587,740);draw();
 };
 $('auto').onchange=()=>{draw();save()};$('sound').onchange=()=>{beep(440);save()};
+// Screen wake lock. The browser drops it whenever the page is hidden, so take it again on return.
+let lock=null,asking=false;
+async function keepAwake(){
+  if(!$('awake').checked){const l=lock;lock=null;l?.release().catch(()=>{});return true}
+  if(asking||document.hidden||lock&&!lock.released)return true;
+  asking=true;
+  try{lock=await navigator.wakeLock.request('screen')}catch{lock=null}
+  asking=false;
+  if(lock&&!$('awake').checked)return keepAwake();
+  return !!lock;
+}
+$('awake').onchange=async()=>{
+  if(!await keepAwake()){$('awake').checked=false;text='This browser won’t keep the screen awake here. Low power mode can block it too.';draw()}
+  save()};
+document.addEventListener('visibilitychange',keepAwake);
+// Some phones only grant the lock after a touch.
+addEventListener('pointerup',e=>{if(!e.target.closest?.('label'))keepAwake()});
+
 setInterval(()=>{if(going&&!document.hidden){secs++;$('time').textContent=clock(secs);if(secs%5===0)save()}},1000);
 
 const start=d=>{
-  const s=d?.G?d:load();best=s.best||{};$('auto').checked=s.assist??false;$('sound').checked=s.sound??true;
+  const s=d?.G?d:load();best=s.best||{};$('auto').checked=s.assist??false;$('sound').checked=s.sound??true;$('awake').checked=s.awake??false;
   if(s.G?.st?.length===s.G?.n**2&&!s.won){G=s.G;hist=s.hist||[];secs=s.secs||0;going=!!s.going;text='Welcome back.';build();draw()}
   else newGame(s.G?.n||7);
+  keepAwake();
 };
 const hot=window.claude?.hot;hot?.snapshot?.(data);
 if(hot?.ready)hot.ready(start);else start(hot?.data);
